@@ -248,6 +248,20 @@ def format_alert_areas(areas_list: list[str], town_mapping: dict = None) -> str:
             else:
                 other_items.append(item)
 
+    # 若某縣市的鄉鎮市區已全數列出（如新格式地震速報逐一列舉鄉鎮），視為該縣市全區發布
+    county_town_sets = {}
+    if town_mapping:
+        for combos in town_mapping.values():
+            for fullname, *_ in combos:
+                fn = fullname.replace('臺', '台')
+                if len(fn) > 3 and fn[:3] in TAIWAN_COUNTIES:
+                    county_town_sets.setdefault(fn[:3], set()).add(fn[3:])
+    for c, info in county_map.items():
+        all_towns = county_town_sets.get(c.replace('臺', '台'))
+        if info['towns'] and all_towns and all_towns <= {t.replace('臺', '台') for t in info['towns']}:
+            info['all'] = True
+            info['towns'] = []
+
     # 規則 5：單一一個縣市全區的狀況
     if len(county_map) == 1 and not other_items:
         c, info = next(iter(county_map.items()))
@@ -276,7 +290,41 @@ def format_alert_areas(areas_list: list[str], town_mapping: dict = None) -> str:
     if other_items:
         result_blocks.append("、".join(other_items))
 
-    return "\n".join(result_blocks)
+    result = "\n".join(result_blocks)
+
+    # Discord embed 欄位上限 1024 字，超過會導致整則訊息發送失敗，需截斷
+    if len(result) > EMBED_FIELD_LIMIT:
+        total = len(other_items)
+        for c, info in county_map.items():
+            if info['all'] and not info['towns']:
+                total += len(county_town_sets.get(c.replace('臺', '台'), ())) or 1
+            else:
+                total += len(info['towns'])
+        suffix = f"…等共 {total} 個行政區"
+        cut = result[:EMBED_FIELD_LIMIT - len(suffix)]
+        last_sep = max(cut.rfind('、'), cut.rfind('\n'))
+        if last_sep > 0:
+            cut = cut[:last_sep]
+        # 避免截斷後留下未閉合的粗體標記
+        if cut.count('**') % 2 == 1:
+            cut = cut[:cut.rfind('**')].rstrip()
+        result = cut + suffix
+
+    return result
+
+EMBED_FIELD_LIMIT = 1024
+
+def _town_mentioned(county: str, town: str, text: str) -> bool:
+    """檢查 text 中是否出現屬於 county 的 town（排除緊接在其他縣市名後的同名鄉鎮，如「台南市東區」不算台中市東區）"""
+    start = 0
+    while True:
+        idx = text.find(town, start)
+        if idx == -1:
+            return False
+        prefix = text[max(0, idx - 3):idx]
+        if not (prefix in TAIWAN_COUNTIES and prefix != county):
+            return True
+        start = idx + 1
 
 def is_location_matched(loc_name: str, area_text: str, combined_text: str, alert_type: str) -> bool:
     loc_name_clean = loc_name.replace("臺", "台")
@@ -322,14 +370,14 @@ def is_location_matched(loc_name: str, area_text: str, combined_text: str, alert
         
     # 2. 如果使用者有訂閱到鄉鎮，且非縣市級警報
     # 情況 2.1：縣市跟鄉鎮同時出現
-    if county in combined_text_clean and town in combined_text_clean:
+    if county in combined_text_clean and _town_mentioned(county, town, combined_text_clean):
         return True
         
     # 情況 2.2：針對部分警報可能省略縣市只寫鄉鎮，但要過濾掉單字或常見區名(東區/西區等)
     # 保留完整字詞匹配，不刪除行政區後綴
     common_towns = {"東區", "西區", "南區", "北區", "中區", "中正區", "中山區", "大安區", "信義區", "仁愛區"}
     if town not in common_towns:
-        if town in combined_text_clean:
+        if _town_mentioned(county, town, combined_text_clean):
             return True
             
     # 情況 2.3：保底的完整名稱比對 (例如 "新北市新店區")
