@@ -701,10 +701,23 @@ class FMRadioCog(commands.Cog):
         try:
             self._cancel_idle_disconnect(interaction.guild_id)
             self._cancel_rds_updates(interaction.guild_id)
+            # guild.voice_client 可能是斷線後殘留的舊物件（網路中斷、
+            # 被踢出語音、Discord 語音伺服器切換等），直接重用會在 play()
+            # 時拋出「Not connected to voice.」，因此先清掉再重新連線。
+            if voice_client is not None and not voice_client.is_connected():
+                try:
+                    await voice_client.disconnect(force=True)
+                except (discord.ClientException, discord.HTTPException):
+                    logger.warning("⚠️ [FM] 清除殘留語音連線失敗", exc_info=True)
+                voice_client = None
+
             if voice_client is None:
-                voice_client = await channel.connect()
+                voice_client = await channel.connect(reconnect=True)
             elif voice_client.channel != channel:
                 await voice_client.move_to(channel)
+
+            if not voice_client.is_connected():
+                raise discord.ClientException("語音連線尚未建立完成，請稍後再試")
 
             if voice_client.is_playing() or voice_client.is_paused():
                 voice_client.stop()
