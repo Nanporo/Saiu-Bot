@@ -12,6 +12,7 @@ from discord.ext import commands, tasks
 from modules.cache_manager import load_cache, save_cache
 from modules.database import get_all_settings, is_push_module_enabled
 from modules.discord_utils import safe_channel_send
+from modules.logging_utils import log_failure, log_recovery
 from cogs.alarm.alert_eew import get_mag_emoji, get_depth_emoji
 from cogs.list_eq import get_clock_emoji
 from modules.tsunami import (TAIPEI, affected_regions, as_list, event_key, is_cancellation_report, is_current, matches_subscription, parse_time,
@@ -157,7 +158,7 @@ class TsunamiAlertCog(commands.Cog):
         async with self.bot.session.get(API_URL, params={"format": "JSON"},
                 headers={"Authorization": key}, timeout=aiohttp.ClientTimeout(total=30)) as response:
             if response.status != 200:
-                raise RuntimeError(f"CWA HTTP {response.status}")
+                raise RuntimeError(f"HTTP {response.status}")
             return reports_from_payload(await response.json(content_type=None))
 
     async def process_reports(self, reports):
@@ -212,11 +213,21 @@ class TsunamiAlertCog(commands.Cog):
             return
         if getattr(self.bot, "is_abnormal_grace_period", lambda: False)():
             return
+        # Log only the first error of a continuous failure period to avoid console spam.
+        # Only the exception type is logged: request details may contain credentials.
         try:
-            await self.process_reports(await self.fetch_reports())
+            reports = await self.fetch_reports()
+            log_recovery(logger, "fetch", "海嘯通知", "資料取得已恢復正常")
         except Exception as exc:
-            # Do not log request URLs/headers, which may contain credentials.
-            logger.warning("⚠️ [海嘯通知] 資料處理失敗：%s", type(exc).__name__)
+            # RuntimeError messages are our own (e.g. "HTTP 503") and safe to show.
+            detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+            log_failure(logger, "fetch", "海嘯通知", "資料取得失敗，將於下個週期重試", detail)
+            return
+        try:
+            await self.process_reports(reports)
+            log_recovery(logger, "process", "海嘯通知", "資料處理已恢復正常")
+        except Exception as exc:
+            log_failure(logger, "process", "海嘯通知", "資料處理失敗，將於下個週期重試", type(exc).__name__)
 
     @check_tsunami_loop.before_loop
     async def before_check_tsunami(self):
