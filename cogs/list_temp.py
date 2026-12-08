@@ -252,7 +252,7 @@ class TempCog(commands.Cog):
 
     @app_commands.command(name="氣溫排行", description="🌡️ 查詢台灣各測站的現在溫度或今日極端溫列表 Temperature")
     @app_commands.describe(
-        temp_type="選擇查詢現在氣溫或今日極端溫",
+        temp_type="選擇查詢現在氣溫或今日極端溫（預設：現在最高溫）",
         高海拔="是否包含100m以上測站",
         氣溫圖="是否顯示氣溫分布圖"
     )
@@ -268,7 +268,7 @@ class TempCog(commands.Cog):
         app_commands.Choice(name="顯示", value="yes"),
         app_commands.Choice(name="不顯示", value="no")
     ])
-    async def temp_command(self, interaction: discord.Interaction, temp_type: app_commands.Choice[str], 高海拔: app_commands.Choice[str] = None, 氣溫圖: app_commands.Choice[str] = None):
+    async def temp_command(self, interaction: discord.Interaction, temp_type: app_commands.Choice[str] = None, 高海拔: app_commands.Choice[str] = None, 氣溫圖: app_commands.Choice[str] = None):
         if not self.api_key:
             await interaction.response.send_message("⚠️ 未設定 API Key，無法查詢資料。", ephemeral=True)
             return
@@ -293,7 +293,7 @@ class TempCog(commands.Cog):
             if 高海拔 and 高海拔.value == 'no':
                 show_high_altitude = False
 
-            temp_type_value = temp_type.value
+            temp_type_value = temp_type.value if temp_type else "now_high"
 
             show_image_initial = (氣溫圖.value == "yes") if 氣溫圖 else False
 
