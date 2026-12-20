@@ -72,6 +72,22 @@ class RemoveAqiAlertSelect(discord.ui.Select):
         new_view = AqiAlertSettingsView(view.guild_id, target)
         await interaction.response.edit_message(embed=new_view.build_embed(), view=new_view)
 
+class ToggleAqiIotButton(discord.ui.Button):
+    def __init__(self, enabled: bool):
+        super().__init__(
+            style=discord.ButtonStyle.secondary if enabled else discord.ButtonStyle.primary,
+            label="停用微型感測器預警" if enabled else "啟用微型感測器預警",
+            emoji="📡",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        view.settings['aqi_iot_enabled'] = not view.settings.get('aqi_iot_enabled', False)
+        view.all_settings[view.guild_id] = view.settings
+        save_settings(view.all_settings)
+        new_view = AqiAlertSettingsView(view.guild_id, None)
+        await interaction.response.edit_message(embed=new_view.build_embed(), view=new_view)
+
 class AqiAlertSettingsView(discord.ui.View):
     def __init__(self, guild_id: str, target_loc: str = None):
         super().__init__(timeout=None)
@@ -102,6 +118,8 @@ class AqiAlertSettingsView(discord.ui.View):
         self.add_item(back_btn)
         if getattr(self, "target_loc", None) is not None and getattr(self, "target_loc", None) in alerts:
             self.add_item(RemoveCurrentAqiAlertButton())
+        if getattr(self, "target_loc", None) is None and alerts:
+            self.add_item(ToggleAqiIotButton(self.settings.get('aqi_iot_enabled', False)))
         if getattr(self, "target_loc", None) is None and self.settings.get("aqi_mention_role_id"):
             self.add_item(ClearMentionRoleButton("aqi_mention_role_id"))
             
@@ -113,6 +131,12 @@ class AqiAlertSettingsView(discord.ui.View):
         if alerts:
             embed.add_field(name="狀態", value="`🟢` 已啟用", inline=False)
             embed.add_field(name="預警自動標記", value=role_status, inline=False)
+            iot_status = "`🟢` 已啟用" if self.settings.get('aqi_iot_enabled') else "`🔴` 未啟用"
+            embed.add_field(
+                name="微型感測器預警",
+                value=f"{iot_status}\n-# 啟用後，預警地點周邊 3 公里內環境物聯網微型感測器的 PM2.5 中位數超標時也會發送預警。微型感測器反應較敏感，預警次數可能增加。",
+                inline=False,
+            )
             for loc, data in alerts.items():
                 ch_id = data.get('channel_id') if isinstance(data, dict) else data
                 embed.add_field(name=f"📍 {loc}", value=f"發送至：<#{ch_id}>", inline=True)
